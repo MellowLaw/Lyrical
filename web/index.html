@@ -8,6 +8,25 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Dancing+Script:wght@700&display=swap" rel="stylesheet">
 </head>
 <body>
+    <div class="window-drag-region pywebview-drag-region" id="windowDragRegion" aria-hidden="true"></div>
+    <div class="window-controls" id="windowControls" role="group" aria-label="Window controls" hidden>
+        <button type="button" id="windowMinimize" class="window-control" aria-label="Minimize" title="Minimize">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"><path d="M1 6h10"/></svg>
+        </button>
+        <button type="button" id="windowMaximize" class="window-control" aria-label="Maximize" title="Maximize">
+            <svg id="windowMaximizeIcon" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"><rect x="1.5" y="1.5" width="9" height="9" rx="2"/></svg>
+            <svg id="windowRestoreIcon" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" hidden><path d="M3.5 3.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1"/><rect x="1.5" y="3.5" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button type="button" id="windowClose" class="window-control window-control-close" aria-label="Close" title="Close">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"><path d="m1.5 1.5 9 9m0-9-9 9"/></svg>
+        </button>
+    </div>
+    <div id="windowResizeHandles" class="window-resize-handles" hidden aria-hidden="true">
+        <div data-resize="top"></div><div data-resize="bottom"></div>
+        <div data-resize="left"></div><div data-resize="right"></div>
+        <div data-resize="top-left"></div><div data-resize="top-right"></div>
+        <div data-resize="bottom-left"></div><div data-resize="bottom-right"></div>
+    </div>
     <!-- Massive blurred album art background -->
     <div id="blurredBackground" class="blurred-bg"></div>
 
@@ -58,15 +77,33 @@
                     </div>
                     
                     <div class="media-controls">
-                        <!-- 1. Share -->
-                        <button id="shareBtn" class="icon-btn" title="Share Lyrics">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                        </button>
-                        <!-- 2. Settings -->
-                        <button id="settingsBtn" class="icon-btn" title="Settings">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                        </button>
-                        <!-- 3. Previous -->
+                        <!-- 1. More menu (share / miniplayer / fullscreen / settings) -->
+                        <div class="more-menu-wrap">
+                            <button id="moreBtn" class="icon-btn" title="More">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+                            </button>
+                            <div id="moreMenu" class="more-menu hidden">
+                                <button id="shareBtn" class="menu-item" title="Share Lyrics">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                                    <span>Share Lyrics</span>
+                                </button>
+                                <button id="miniplayerToggleBtn" class="menu-item" title="Toggle Miniplayer">
+                                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                        <path fill-rule="evenodd" clip-rule="evenodd" d="M3 6C3 4.34315 4.34315 3 6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6ZM6 5H18C18.5523 5 19 5.44772 19 6V12.2676C18.7058 12.0974 18.3643 12 18 12H14C12.8954 12 12 12.8954 12 14V18C12 18.3643 12.0974 18.7058 12.2676 19H6C5.44772 19 5 18.5523 5 18V6C5 5.44772 5.44772 5 6 5Z" fill="currentColor"/>
+                                    </svg>
+                                    <span>Miniplayer</span>
+                                </button>
+                                <button id="fullscreenBtn" class="menu-item" title="Fullscreen">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+                                    <span>Fullscreen</span>
+                                </button>
+                                <button id="settingsBtn" class="menu-item" title="Settings">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                                    <span>Settings</span>
+                                </button>
+                            </div>
+                        </div>
+                        <!-- 2. Previous -->
                         <button id="btnPrev" class="media-btn">
                             <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" style="transform: rotate(180deg);"><path d="M4.5 4.5 C 3.5 4 2.5 4.7 2.5 5.8 V 18.2 C 2.5 19.3 3.5 20 4.5 19.5 L 12.5 13.3 C 13.3 12.7 13.3 11.3 12.5 10.7 Z" /><path d="M13.5 4.5 C 12.5 4 11.5 4.7 11.5 5.8 V 18.2 C 11.5 19.3 12.5 20 13.5 19.5 L 21.5 13.3 C 22.3 12.7 22.3 11.3 21.5 10.7 Z" /></svg>
                         </button>
@@ -79,13 +116,7 @@
                         <button id="btnNext" class="media-btn">
                             <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M4.5 4.5 C 3.5 4 2.5 4.7 2.5 5.8 V 18.2 C 2.5 19.3 3.5 20 4.5 19.5 L 12.5 13.3 C 13.3 12.7 13.3 11.3 12.5 10.7 Z" /><path d="M13.5 4.5 C 12.5 4 11.5 4.7 11.5 5.8 V 18.2 C 11.5 19.3 12.5 20 13.5 19.5 L 21.5 13.3 C 22.3 12.7 22.3 11.3 21.5 10.7 Z" /></svg>
                         </button>
-                        <!-- 6. Miniplayer Toggle -->
-                        <button id="miniplayerToggleBtn" class="icon-btn" title="Toggle Miniplayer">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                <path fill-rule="evenodd" clip-rule="evenodd" d="M3 6C3 4.34315 4.34315 3 6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6ZM6 5H18C18.5523 5 19 5.44772 19 6V12.2676C18.7058 12.0974 18.3643 12 18 12H14C12.8954 12 12 12.8954 12 14V18C12 18.3643 12.0974 18.7058 12.2676 19H6C5.44772 19 5 18.5523 5 18V6C5 5.44772 5.44772 5 6 5Z" fill="currentColor"/>
-                            </svg>
-                        </button>
-                        <!-- 7. Sidebar Collapse -->
+                        <!-- 5. Sidebar Collapse -->
                         <button id="sidebarCollapseBtn" class="icon-btn collapse-btn" title="Collapse Sidebar">
                             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                                 <line x1="4" y1="4" x2="4" y2="20"></line>
@@ -117,6 +148,28 @@
         <div class="card-modal-backdrop" id="settingsModalBackdrop"></div>
         <div class="card-modal-inner settings-inner">
             <h2 class="settings-title">Settings</h2>
+            <div class="sync-settings-group">
+                <label for="musicSource">Music app</label>
+                <select id="musicSource"><option value="">Automatic (Windows choice)</option></select>
+                <span class="sync-settings-hint">Choose the app to follow and control.</span>
+            </div>
+            <div class="sync-settings-group">
+                <label>Lyric timing</label>
+                <span class="sync-settings-hint" id="lyricTimingSong">Play a song to adjust its timing.</span>
+                <div class="sync-timing-controls" role="group" aria-label="Adjust lyric timing">
+                    <button type="button" id="lyricsEarlier" disabled>Earlier</button>
+                    <output id="lyricTimingValue" aria-live="polite">No adjustment</output>
+                    <button type="button" id="lyricsLater" disabled>Later</button>
+                </div>
+                <button type="button" id="lyricsTimingReset" class="sync-reset" disabled>Reset timing</button>
+                <span class="sync-settings-hint">Adjusts lyrics in 0.1-second steps. Saved for this song version.</span>
+            </div>
+            <p id="syncSettingsStatus" class="sync-settings-hint" role="status"></p>
+            <div class="sync-settings-group">
+                <label>Saved album covers</label>
+                <span class="sync-settings-hint" id="artworkCacheUsage" role="status">Stored locally, up to 50 MB. Least recently used covers are removed automatically.</span>
+                <button type="button" id="clearArtworkCache" class="sync-reset">Clear saved covers</button>
+            </div>
             <label class="glow-toggle-label settings-label">
                 <input type="checkbox" id="lyricParticlesToggle" checked>
                 <div class="checkbox-box">✓</div>
@@ -190,6 +243,10 @@
     </div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="playback-clock.js"></script>
+    <script src="lyrics-engine.js"></script>
+    <script src="window-controls.js"></script>
     <script src="script.js?v=2"></script>
+    <script src="sync-settings.js"></script>
 </body>
 </html>

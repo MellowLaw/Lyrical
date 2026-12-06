@@ -1,0 +1,96 @@
+name: Release Lyrical
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag (e.g. v1.3.0). Leave empty for a dry-run build artifact without publishing a release."
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark GitHub Release as a pre-release"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Python unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run JavaScript tests and syntax checks
+        run: |
+          node --test tests/miniplayer.test.cjs tests/playback-clock.test.cjs
+          node --check web/lyrics-engine.js
+          node --check web/script.js
+          node --check web/miniplayer.js
+
+      - name: Build Windows executable
+        run: pyinstaller --clean --noconfirm Lyrical.spec
+
+      - name: Verify build and generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/Lyrical.exe")) {
+            throw "Expected dist/Lyrical.exe was not produced by PyInstaller."
+          }
+          $hash = (Get-FileHash -Path "dist/Lyrical.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  Lyrical.exe" | Set-Content -Path "dist/Lyrical.exe.sha256" -Encoding ascii
+          Get-Item "dist/Lyrical.exe", "dist/Lyrical.exe.sha256"
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lyrical-windows-x64
+          path: |
+            dist/Lyrical.exe
+            dist/Lyrical.exe.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Lyrical ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ inputs.prerelease == true }}
+          body: |
+            ### How to Download & Run
+
+            1. Under **Assets** below, download **`Lyrical.exe`** (Windows 10 / 11 x64).
+               *You can ignore `Lyrical.exe.sha256` and `Source code` unless you want to verify the checksum or build from source.*
+            2. Double-click **`Lyrical.exe`** to launch Lyrical.
+            3. If Windows Defender SmartScreen shows *"Windows protected your PC"* on first launch, click **More info** → **Run anyway**.
+          files: |
+            dist/Lyrical.exe
+            dist/Lyrical.exe.sha256

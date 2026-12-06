@@ -6,19 +6,34 @@ const miniplayerCtx = miniplayerCanvas ? miniplayerCanvas.getContext('2d') : nul
 
 // State
 let parsedLyrics = [];
+const playbackClock = new PlaybackClock();
 let currentPosition = 0;
 let currentDuration = 0;
 let isPlaying = false;
 let lastPollTime = Date.now();
 let currentAccentColor = '180, 255, 230';
+let spriteAccentColor = '';
+let ambientSprite = null;
+let emitterSprite = null;
 let currentSongId = '';
 let lastActiveIndex = -1;
+let renderedLyrics = null;
+let rawLyrics = '';
+let lastLyricsVersion = -1;
+let lastThumbnail = '';
 let bgParticlesEnabled = true;
 let lyricParticlesEnabled = true;
 let activeKaraokeRect = null;
 
+let isWindowHidden = false;
+let isAnimating = false;
+let isTicking = false;
+let pollInterval = null;
+
 // ===== PARTICLES =====
 let particles = [];
+let lastFrame = 0;
+let animateParticles;
 
 if (miniplayerCanvas) {
     function resizeCanvas() {
@@ -94,16 +109,18 @@ if (miniplayerCanvas) {
         }
         draw() {
             if (!miniplayerCtx) return;
+            const sprite = this.isEmitter ? emitterSprite : ambientSprite;
+            if (sprite) {
+                const drawSize = this.size * 5;
+                miniplayerCtx.globalAlpha = Math.max(0, Math.min(1, this.opacity));
+                miniplayerCtx.drawImage(sprite, this.x - drawSize / 2, this.y - drawSize / 2, drawSize, drawSize);
+                return;
+            }
             miniplayerCtx.beginPath();
             miniplayerCtx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-            
             let activeBase = this.isEmitter ? '255, 255, 255' : currentAccentColor;
-            
-            miniplayerCtx.shadowBlur = this.isEmitter ? 12 : 8;
-            miniplayerCtx.shadowColor = `rgba(${currentAccentColor}, 0.8)`;
             miniplayerCtx.fillStyle = `rgba(${activeBase}, ${this.opacity})`;
             miniplayerCtx.fill();
-            miniplayerCtx.shadowBlur = 0;
         }
     }
 
@@ -113,8 +130,14 @@ if (miniplayerCanvas) {
         particles.push(new Particle(false));
     }
 
-    let lastFrame = 0;
-    function animateParticles(timestamp) {
+    animateParticles = function(timestamp) {
+        if (isWindowHidden || (!bgParticlesEnabled && !lyricParticlesEnabled)) {
+            if (miniplayerCtx) miniplayerCtx.clearRect(0, 0, miniplayerCanvas.width, miniplayerCanvas.height);
+            isAnimating = false;
+            return;
+        }
+        isAnimating = true;
+
         // Spawn lyric-linked particles from the active karaoke letter (subtle, elegant rate of ~15 particles/sec)
         if (lyricParticlesEnabled && activeKaraokeRect && isPlaying && Math.random() < 0.25) {
             let px = activeKaraokeRect.left + (Math.random() * activeKaraokeRect.width);
@@ -129,6 +152,11 @@ if (miniplayerCanvas) {
         lastFrame = timestamp;
 
         if (miniplayerCtx) {
+            if (spriteAccentColor !== currentAccentColor) {
+                spriteAccentColor = currentAccentColor;
+                ambientSprite = createGlowSprite(currentAccentColor, false);
+                emitterSprite = createGlowSprite(currentAccentColor, true);
+            }
             miniplayerCtx.clearRect(0, 0, miniplayerCanvas.width, miniplayerCanvas.height);
             
             for (let i = particles.length - 1; i >= 0; i--) {
@@ -141,7 +169,8 @@ if (miniplayerCanvas) {
                 
                 // If lyric particles are disabled, remove emitter ones
                 if (!lyricParticlesEnabled && p.isEmitter) {
-                    particles.splice(i, 1);
+                    particles[i] = particles[particles.length - 1];
+                    particles.pop();
                     continue;
                 }
                 
@@ -150,175 +179,116 @@ if (miniplayerCanvas) {
                 
                 // Remove expired emitter particles
                 if (p.isEmitter && p.opacity <= 0) {
-                    particles.splice(i, 1);
+                    particles[i] = particles[particles.length - 1];
+                    particles.pop();
                 }
             }
+            miniplayerCtx.globalAlpha = 1;
         }
 
         requestAnimationFrame(animateParticles);
     }
+    isAnimating = true;
     requestAnimationFrame(animateParticles);
 }
 
 // ===== LYRICS SYNC =====
-function updateLyricsDisplay() {
+const miniRenderer = new LyricsRenderer({
+    lineClass: 'miniplayer-line',
+    idPrefix: 'miniplayer-line-',
+    anchorRatio: 0.5,
+    activeScale: 1.02,
+    pastOffset: -14,
+    pastScale: 0.95,
+    futureOffset: 8,
+    futureScale: 0.98,
+    cascadeStep: 0.025,
+    cascadeMax: 0.15,
+    swellLift: 1,
+    swellScale: 0.04,
+    maxBlurLines: 6,
+    addFiller: false,
+    getViewportHeight: () => (miniplayerContainer.parentElement ? miniplayerContainer.parentElement.clientHeight : 300)
+});
+
+function renderMiniplayerLyrics() {
+    miniRenderer.render(miniplayerContainer, parsedLyrics);
+    renderedLyrics = parsedLyrics;
+}
+
+function updateLyricsDisplay(forceLayout = false) {
+    const lyricPosition = currentPosition + playbackClock.offset;
     activeKaraokeRect = null;
     if (parsedLyrics.length === 0) {
+        if (rawLyrics && rawLyrics !== 'Loading...') {
+            miniplayerContainer.classList.add('plain-lyrics');
+            miniplayerContainer.style.transform = 'none';
+            if (miniplayerContainer.textContent !== rawLyrics) miniplayerContainer.textContent = rawLyrics;
+            miniRenderer.reset();
+            renderedLyrics = null;
+            lastActiveIndex = -1;
+            return;
+        }
+        miniplayerContainer.classList.remove('plain-lyrics');
         miniplayerContainer.innerHTML = '<div class="miniplayer-line waiting">Waiting for lyrics...</div>';
+        miniRenderer.reset();
+        renderedLyrics = null;
         lastActiveIndex = -1;
         return;
     }
+    if (renderedLyrics !== parsedLyrics) renderMiniplayerLyrics();
+    miniplayerContainer.classList.remove('plain-lyrics');
 
-    // Find active index
-    let activeIndex = -1;
-    for (let i = 0; i < parsedLyrics.length; i++) {
-        if (currentPosition >= parsedLyrics[i].time) {
-            activeIndex = i;
-        } else {
-            break;
-        }
-    }
-
-    if (activeIndex === -1) {
-        miniplayerContainer.innerHTML = '<div class="miniplayer-line waiting">Waiting for lyrics...</div>';
-        lastActiveIndex = -1;
-        return;
-    }
-
-    // Only rebuild DOM if active index changed
-    if (activeIndex !== lastActiveIndex) {
-        lastActiveIndex = activeIndex;
-        miniplayerContainer.innerHTML = '';
-
-        // Previous line
-        if (activeIndex > 0) {
-            const prev = parsedLyrics[activeIndex - 1];
-            if (prev && prev.text) {
-                const div = document.createElement('div');
-                div.className = 'miniplayer-line past';
-                if (prev.isHTML) {
-                    div.innerHTML = prev.text;
-                } else {
-                    div.textContent = prev.text;
-                }
-                miniplayerContainer.appendChild(div);
-            }
-        }
-
-        // Current active line
-        const current = parsedLyrics[activeIndex];
-        if (current && current.text) {
-            const div = document.createElement('div');
-            div.className = 'miniplayer-line active';
-            div.id = 'miniplayerActiveLine';
-
-            if (current.isHTML) {
-                div.innerHTML = current.text;
-            } else {
-                // Split into characters for crawling glint
-                const chars = current.text.split('');
-                chars.forEach(char => {
-                    const span = document.createElement('span');
-                    span.className = 'lyric-letter';
-                    span.textContent = char;
-                    div.appendChild(span);
-                });
-            }
-            miniplayerContainer.appendChild(div);
-        }
-
-        // Next line
-        if (activeIndex < parsedLyrics.length - 1) {
-            const next = parsedLyrics[activeIndex + 1];
-            if (next && next.text) {
-                const div = document.createElement('div');
-                div.className = 'miniplayer-line future';
-                if (next.isHTML) {
-                    div.innerHTML = next.text;
-                } else {
-                    div.textContent = next.text;
-                }
-                miniplayerContainer.appendChild(div);
-            }
-        }
-    }
-
-    // Update character crawlers for the current active line every tick
-    const activeLineElem = document.getElementById('miniplayerActiveLine');
-    if (activeLineElem && !parsedLyrics[activeIndex].isHTML) {
-        const letterSpans = activeLineElem.querySelectorAll('.lyric-letter');
-        if (letterSpans.length > 0) {
-            // Calculate true time until next line
-            let crawlDuration = 4.0;
-            if (activeIndex + 1 < parsedLyrics.length) {
-                crawlDuration = Math.max(0.1, parsedLyrics[activeIndex + 1].time - parsedLyrics[activeIndex].time);
-            }
-
-            let maxCrawl = activeLineElem.innerText.length / 3.0;
-            maxCrawl = Math.max(maxCrawl, 2.5);
-            crawlDuration = Math.min(crawlDuration, maxCrawl);
-
-            let progress = (currentPosition - parsedLyrics[activeIndex].time) / crawlDuration;
-            progress = Math.max(0, Math.min(1, progress));
-
-            const exactChar = progress * letterSpans.length;
-            const activeLetterIdx = Math.floor(exactChar);
-            const fraction = exactChar - activeLetterIdx;
-
-            for (let w = 0; w < letterSpans.length; w++) {
-                const sp = letterSpans[w];
-                if (w < activeLetterIdx) {
-                    sp.style.color = '#ffffff';
-                    sp.style.textShadow = 'none';
-                    sp.style.background = 'none';
-                    sp.style.webkitTextFillColor = 'initial';
-                } else if (w > activeLetterIdx) {
-                    sp.style.color = 'rgba(255, 255, 255, 0.4)';
-                    sp.style.textShadow = 'none';
-                    sp.style.background = 'none';
-                    sp.style.webkitTextFillColor = 'initial';
-                } else {
-                    // Fractional sweep across the single letter
-                    sp.style.background = `linear-gradient(to right, #ffffff 0%, rgba(${currentAccentColor}, 1) 50%, rgba(255, 255, 255, 0.4) 50.1%, rgba(255, 255, 255, 0.4) 100%)`;
-                    sp.style.backgroundSize = `200% 100%`;
-                    sp.style.backgroundPosition = `${100 - (fraction * 100)}% 0%`;
-                    sp.style.webkitBackgroundClip = 'text';
-                    sp.style.webkitTextFillColor = 'transparent';
-                    sp.style.textShadow = 'none';
-
-                    if (sp.textContent.trim() !== '') {
-                        activeKaraokeRect = sp.getBoundingClientRect();
-                    }
-                }
-            }
-        }
-    }
+    activeKaraokeRect = miniRenderer.update(lyricPosition, {
+        accentColor: currentAccentColor,
+        forceLayout,
+        needKaraokeRect: lyricParticlesEnabled && isPlaying
+    });
+    lastActiveIndex = miniRenderer.lastActiveIndex;
 }
 
 // Extrapolate position between polls
 function tick() {
+    if (isWindowHidden) {
+        isTicking = false;
+        return;
+    }
+    isTicking = true;
+
     if (isPlaying) {
-        const now = Date.now();
-        const diff = (now - lastPollTime) / 1000;
-        lastPollTime = now;
-        currentPosition += diff;
+        currentPosition = playbackClock.read();
         updateLyricsDisplay();
     }
     requestAnimationFrame(tick);
 }
+isTicking = true;
 requestAnimationFrame(tick);
 
 // ===== FETCH DATA =====
+let playbackRequestPending = false;
 async function fetchData() {
+    if (playbackRequestPending) return;
+    playbackRequestPending = true;
     try {
-        const res = await fetch('http://127.0.0.1:5000/current');
+        const res = await fetch(`http://127.0.0.1:5000/current?compact=1&lyrics_version=${lastLyricsVersion}`);
         if (!res.ok) {
+            playbackClock.reset();
+            isPlaying = false;
+            currentPosition = 0;
+            currentSongId = '';
+            lastLyricsVersion = -1;
+            parsedLyrics = [];
+            updateLyricsDisplay();
             miniplayerBg.style.backgroundImage = "url('Images/Default.png')";
             currentAccentColor = '180, 255, 230';
             return;
         }
 
         const data = await res.json();
+        playbackClock.sync(data);
+        currentPosition = playbackClock.read();
+        currentDuration = playbackClock.duration;
+        isPlaying = playbackClock.playing;
 
         // Sync shared settings from backend
         if (data.settings) {
@@ -328,40 +298,53 @@ async function fetchData() {
             if (data.settings.lyricParticlesEnabled !== undefined) {
                 lyricParticlesEnabled = data.settings.lyricParticlesEnabled;
             }
+            if (!isWindowHidden && !isAnimating && animateParticles && (bgParticlesEnabled || lyricParticlesEnabled)) {
+                lastFrame = performance.now();
+                requestAnimationFrame(animateParticles);
+            }
         }
 
         // Update background and extract dominant color for particles
-        if (data.thumbnail) {
-            miniplayerBg.style.backgroundImage = `url('${data.thumbnail}')`;
+        const thumb = data.thumbnail_url || data.thumbnail || '';
+        if (thumb && thumb !== lastThumbnail) {
+            lastThumbnail = thumb;
+            miniplayerBg.style.backgroundImage = `url('${thumb}')`;
             // Extract dominant color for particles
-            extractDominantColor(data.thumbnail, (color) => {
+            extractDominantColor(thumb, (color) => {
                 currentAccentColor = color;
             });
-        } else {
+        } else if (!thumb) {
+            lastThumbnail = "";
             miniplayerBg.style.backgroundImage = "url('Images/Default.png')";
             currentAccentColor = '180, 255, 230';
         }
 
         // Check if song changed or if we need to load newly available lyrics
-        const newSongId = data.title + data.artist;
-        const lyricsLoaded = data.lyrics && data.lyrics !== 'Loading...' && data.lyrics !== 'Waiting for playing...';
+        const newSongId = data.song_id || data.title + data.artist;
+        const incomingLyrics = data.lyrics_unchanged ? rawLyrics : data.lyrics;
+        if (data.lyrics_version !== undefined) lastLyricsVersion = data.lyrics_version;
+        const lyricsLoaded = incomingLyrics && incomingLyrics !== 'Loading...' && incomingLyrics !== 'Waiting for playing...';
 
-        if (newSongId !== currentSongId || (lyricsLoaded && parsedLyrics.length === 0)) {
+        if (newSongId !== currentSongId || (!data.lyrics_unchanged && lyricsLoaded && (parsedLyrics.length === 0 || incomingLyrics !== rawLyrics))) {
             if (newSongId !== currentSongId) {
                 currentSongId = newSongId;
                 parsedLyrics = [];
                 lastActiveIndex = -1;
             }
             if (lyricsLoaded) {
-                parsedLyrics = parseLRC(data.lyrics);
+                rawLyrics = incomingLyrics;
+                parsedLyrics = parseLRC(incomingLyrics);
             }
         }
 
         // Update position
-        currentPosition = data.position || 0;
+        currentPosition = playbackClock.read();
         currentDuration = data.duration || 0;
         isPlaying = data.is_playing || false;
         lastPollTime = Date.now();
+
+        // Render poll updates even when playback is paused.
+        updateLyricsDisplay();
 
         // Update play/pause icons
         updatePlayPauseIcon();
@@ -369,40 +352,7 @@ async function fetchData() {
     } catch (e) {
         console.error('Fetch error:', e);
     }
-}
-
-// Parse LRC format (matching main window script.js logic)
-function parseLRC(lrcText) {
-    const lines = lrcText.split('\n');
-    const result = [];
-    const timeRegEx = /\[(\d{2}):(\d{2})\.(\d{2,3})\]/;
-
-    lines.forEach(line => {
-        const match = timeRegEx.exec(line);
-        if (match) {
-            const minutes = parseInt(match[1], 10);
-            const seconds = parseInt(match[2], 10);
-            const msStr = match[3];
-            const ms = parseInt(msStr, 10);
-            const time = minutes * 60 + seconds + (ms / (msStr.length === 3 ? 1000 : 100));
-            const text = line.replace(timeRegEx, '').trim();
-
-            const cleaned = text.trim();
-            const isMusicMarker = /^[\s\u266A\u266B\u266C]+$/.test(cleaned) ||
-                /^\[.*\]$/.test(cleaned) ||
-                /^\(?(Instrumental|Music|Guitar|Solo|Beat|Break|Drop|Intro|Outro)\)?$/i.test(cleaned);
-
-            if (cleaned && !isMusicMarker) {
-                result.push({ time, text: cleaned, isHTML: false });
-            }
-        }
-    });
-
-    const sorted = result.sort((a, b) => a.time - b.time);
-    if (sorted.length > 0 && sorted[0].time > 2) {
-        sorted.unshift({ time: 0, text: '<div class="intro-dots"><span></span><span></span><span></span></div>', isHTML: true });
-    }
-    return sorted;
+    finally { playbackRequestPending = false; }
 }
 
 // ===== MEDIA CONTROLS =====
@@ -434,6 +384,7 @@ document.getElementById('btnNext')?.addEventListener('click', () => controlMedia
 document.getElementById('btnPlayPause')?.addEventListener('click', () => {
     controlMedia(isPlaying ? 'pause' : 'play');
     isPlaying = !isPlaying;
+    playbackClock.setPlaying(isPlaying);
     updatePlayPauseIcon();
 });
 
@@ -450,6 +401,42 @@ document.getElementById('miniplayerClose')?.addEventListener('click', async () =
     }
 });
 
+function startPolling() {
+    if (!pollInterval) {
+        pollInterval = setInterval(fetchData, 2000);
+    }
+}
+
+function stopPolling() {
+    if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+    }
+}
+
 // Poll every 2 seconds
-setInterval(fetchData, 2000);
+startPolling();
 fetchData();
+
+window.onWindowVisibilityChanged = function(hidden) {
+    isWindowHidden = hidden;
+    if (hidden) {
+        stopPolling();
+    } else {
+        lastPollTime = Date.now();
+        if (!isAnimating && animateParticles) {
+            lastFrame = performance.now();
+            requestAnimationFrame(animateParticles);
+        }
+        if (!isTicking) {
+            requestAnimationFrame(tick);
+        }
+        startPolling();
+        fetchData();
+    }
+};
+
+window.addEventListener('resize', () => {
+    miniRenderer.measure();
+    updateLyricsDisplay(true);
+});
